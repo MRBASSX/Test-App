@@ -1,0 +1,285 @@
+
+Mobile App 
+
+
+
+package com.iot.Giantronic.ServerAuthentication;
+
+import android.content.Context;
+import android.util.Log;
+
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
+import com.iot.Giantronic.HelperClasses.SessionManager;
+
+import org.json.JSONObject;
+
+import java.io.IOException;
+
+import okhttp3.Call;
+import okhttp3.Callback;
+import okhttp3.FormBody;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+
+public class DjangoBackendTokenSender {
+
+    Context context;
+    SessionManager sessionManager;
+
+    public DjangoBackendTokenSender(Context context) {
+
+        this.context = context;
+
+    }
+
+ 
+
+    private static final String TAG = "Home";
+    private static final String AUTH_URL = "your_express_url";
+    public static String DJANGO_TOKEN;
+
+
+token
+    public String getDjangoToken(String email, String DjangoPassword,String firebaseToken,String  BASE_URL) {
+
+
+        FirebaseUser user = FirebaseAuth.getInstance().getCurrentUser();
+
+        if (user == null) {
+            Log.e(TAG, "User not logged in yet");
+            return "";
+        }
+
+
+        OkHttpClient client = new OkHttpClient();
+
+        MediaType JSON = MediaType.get("application/json; charset=utf-8");
+
+        JSONObject jsonObject = new JSONObject();
+        try {
+            jsonObject.put("email", email);
+            jsonObject.put("password", DjangoPassword);
+        } catch (Exception e) {
+            e.printStackTrace();
+            return "";
+        }
+
+        RequestBody body = RequestBody.create(jsonObject.toString(), JSON);
+
+        Request request = new Request.Builder()
+                .url(AUTH_URL)
+                .post(body)
+                .header("Content-Type", "application/json")
+                .build();
+
+        client.newCall(request).enqueue(new Callback() {
+            @Override
+            public void onFailure(Call call, IOException e) {
+                Log.e(TAG, "Token request failed", e);
+            }
+
+            @Override
+            public void onResponse(Call call, Response response) throws IOException {
+                if (response.isSuccessful()) {
+                    String responseBody = response.body().string();
+                    try {
+                        JSONObject resJson = new JSONObject(responseBody);
+                         DJANGO_TOKEN = resJson.getString("token");
+                        sendDjangoTokenWithTokenProtection(firebaseToken,BASE_URL,DJANGO_TOKEN);
+                        setTokenData(DJANGO_TOKEN);
+                        Log.d(TAG, "Token received: " + DJANGO_TOKEN);
+
+
+
+
+                        // Now you can use the token to make authenticated requests
+
+                    } catch (Exception e) {
+                        Log.e(TAG, "Failed to parse token response", e);
+                    }
+                } else {
+                    Log.e(TAG, "Token request failed: " + response.code());
+                }
+            }
+        });
+
+        return String.valueOf(this.getTokenData());
+    }
+
+
+    public void sendDjangoTokenWithTokenProtection(String firebaseToken,String  BASE_URL,String DJANGO_TOKEN) {
+
+
+        FirebaseUser user = FirebaseAuth.getInstance().getCurrentUser();
+
+        if (user == null) {
+            Log.e(TAG, "User not logged in yet");
+            return;
+        }
+
+        sessionManager = new SessionManager(context.getApplicationContext());
+        
+        String Tenanat = sessionManager.getToken("Tenanat Unique Key"); 
+         String DeviceIdentity = sessionManager.getToken("ESP32 Unique Key");
+        
+        OkHttpClient client = new OkHttpClient();
+
+        RequestBody requestBody = new FormBody.Builder()
+                .add("id_token", firebaseToken)
+                .add("Your ESP32 prefer key",DeviceIdentity)
+                .add("Tenanat Unique Key key",Tenanat)
+                .build();
+
+        Request request = new Request.Builder()
+                .url(BASE_URL)
+                .header("Authorization", "Bearer " + firebaseToken)
+                .header( "Token" ,DJANGO_TOKEN)
+                .post(requestBody)
+                .build();
+
+        client.newCall(request).enqueue(new Callback() {
+            @Override
+            public void onFailure(Call call, IOException e) {
+                Log.e(TAG, "HTTP Request Failed", e);
+            }
+
+            @Override
+            public void onResponse(Call call, Response response) throws IOException {
+                if (response.isSuccessful()) {
+                    String responseData = response.body().string();
+
+                    Log.d(TAG, "Response: " + responseData);
+                } else {
+
+
+
+                        Log.e(TAG, "Request failed with code: " + response.code());
+
+
+                }
+            }
+        });
+    }
+
+    public static void setTokenData(String token) {
+
+        DjangoBackendTokenSender.DJANGO_TOKEN = token;
+    }
+    public static String getTokenData(){
+
+        return DJANGO_TOKEN ;
+    }
+
+
+
+}
+
+
+
+
+
+
+
+
+
+
+Backend 
+
+class ObtainAuthTokenWithEmail(APIView):
+    def post(self, request):
+        email = request.data.get('email')
+        password = request.data.get('password')
+
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return Response({'error': 'Invalid email or password'}, status=status.HTTP_400_BAD_REQUEST)
+
+        user = authenticate(email=email, password=password)
+        if not user:
+            return Response({'error': 'Invalid email or password'}, status=status.HTTP_400_BAD_REQUEST)
+
+        token, _ = Token.objects.get_or_create(user=user)
+        return Response({'token': token.key})
+
+
+
+
+@api_view(['GET', 'POST', 'PUT', 'DELETE'])
+@firebase_login_required
+def verify_token2(request):
+    if request.method == "POST":
+        id_token = request.POST.get('id_token')
+        # Pending ESP32 IP AND MAC ADDRESS
+        esp32_Android_token = request.POST.get('ESP32->Y')
+        
+      
+
+        try:
+            decoded_token = auth.verify_id_token(id_token)
+            firebase_uid = decoded_token['uid']
+            email = decoded_token.get('email', '')
+            name = decoded_token.get('name', '')
+            # Use the Firebase UID as the password if not provided
+            password = decoded_token['password'] if 'password' in decoded_token else firebase_uid
+            # Step 1: Create custom token
+            # custom_token = auth.create_custom_token("test").decode("utf-8")
+              # Store token in memory cache or DB — here using cache
+            # cache.set("esp32_firebase_token", id_token, timeout=3600)  # 1 hour
+            cache.set(str(esp32_Android_token), id_token, timeout=3600)  # 1 hour
+            cache.set(str(firebase_uid + email), esp32_Android_token, timeout=3600)  # 1 hour
+           
+            
+
+            
+            # Check if UserExists then return Firebase UID
+            User = get_user_model()
+            if User.objects.filter(email=email).exists():
+                # protected_view(request)
+                # send_uid_to_esp32(id_token)
+                print("User exists, returning Firebase UID")
+                return JsonResponse({"status": "exist","esp32-send-mac": cache.get("key"),"android-send-mac": esp32_Android_token, "mac-cache-Super-key": cache.get(str(firebase_uid + email)), "uid": firebase_uid})
+            
+
+            # Try to find a user with this Firebase UID
+            user, created = User.objects.get_or_create(firebase_uid=firebase_uid, defaults={
+                'firebase_uid': firebase_uid[:30],  # fallback if no password
+                'email': email,
+                'username': email.split('@')[0] if email else '',
+                'first_name': email.split('@')[0] if name else "",
+                'last_name': email.split('@')[0] if name else "",
+            })
+            user.set_password(password)  # Set the password
+            user.is_active = True  # Activate the user
+            user.is_verified = True  # Mark as verified
+            user.is_superuser = False  # Set to False unless you want superuser access
+            user.save()
+            
+            # send_uid_to_esp32(id_token)
+            return JsonResponse({
+                "status": "success3",
+                "uid": firebase_uid,
+                "user_created": created,
+                "user_id": user.id
+            })
+
+        except Exception as e:
+            return JsonResponse({"status": "error", "message": str(e)}, status=401)
+
+    return JsonResponse({"status": "fail"}, status=400)
+
+
+
+
+
+
+
+
+ESp32
+
+
+
